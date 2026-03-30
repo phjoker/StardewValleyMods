@@ -61,7 +61,6 @@ namespace MoreClocks
             helper.Events.World.BuildingListChanged += this.OnBuildingListChanged;
             helper.Events.GameLoop.DayStarted += this.OnDayStarted;
             helper.Events.GameLoop.DayEnding += this.OnDayEnding;
-            helper.Events.Display.MenuChanged += this.OnMenuChanged;
             helper.Events.GameLoop.Saving += this.OnSaving;
             helper.Events.GameLoop.SaveLoaded += this.OnSaveLoaded;
             helper.Events.GameLoop.SaveCreated += this.OnSaveCreated;
@@ -266,10 +265,11 @@ namespace MoreClocks
         /// <param name="e">The event arguments.</param>
         private void OnDayStarted(object sender, DayStartedEventArgs e)
         {
-            NetCollection<Building> buildings = ((BuildableGameLocation)Game1.getFarm()).buildings;
+            Farm farm = Game1.getFarm();
+            NetCollection<Building> buildings = farm.buildings;
             foreach (Building building in buildings)
             {
-                if (building.buildingType.ToString() == "Gold Clock")
+                if (building.buildingType.Value == "Gold Clock")
                 {
                     this.isGoldClockBuilt = true;
                     if (this.Config.ProfitMarginEnabled == true)
@@ -277,7 +277,7 @@ namespace MoreClocks
                         Game1.player.difficultyModifier = 1f + this.Config.ProfitMarginValue;
                     }
                 }
-                if (building.buildingType.ToString() == "Iridium Clock")
+                if (building.buildingType.Value == "Iridium Clock")
                 {
                     if (this.Config.PlantAnySeasonEnabled == true)
                     {
@@ -285,7 +285,7 @@ namespace MoreClocks
                     }
                     this.isIridiumClockBuilt = true;
                 }
-                if (building.buildingType.ToString() == "Radioactive Clock")
+                if (building.buildingType.Value == "Radioactive Clock")
                 {
                     this.isRadioactiveClockBuilt = true;
                 }
@@ -313,7 +313,7 @@ namespace MoreClocks
         {
             foreach (Building building in e.Added)
             {
-                if (building.buildingType.ToString() == "Gold Clock")
+                if (building.buildingType.Value == "Gold Clock")
                 {
                     this.isGoldClockBuilt = true;
                     if (this.Config.ProfitMarginEnabled == true)
@@ -321,7 +321,7 @@ namespace MoreClocks
                         Game1.player.difficultyModifier = 1f + this.Config.ProfitMarginValue;
                     }
                 }
-                if (building.buildingType.ToString() == "Iridium Clock")
+                if (building.buildingType.Value == "Iridium Clock")
                 {
                     if (this.Config.PlantAnySeasonEnabled == true)
                     {
@@ -329,24 +329,24 @@ namespace MoreClocks
                     }
                     this.isIridiumClockBuilt = true;
                 }
-                if (building.buildingType.ToString() == "Radioactive Clock")
+                if (building.buildingType.Value == "Radioactive Clock")
                 {
                     this.isRadioactiveClockBuilt = true;
                 }
             }
             foreach (Building building in e.Removed)
             {
-                if (building.buildingType.ToString() == "Gold Clock")
+                if (building.buildingType.Value == "Gold Clock")
                 {
                     this.isGoldClockBuilt = false;
                     Game1.player.difficultyModifier = this.originalDifficultyModifier;
                 }
-                if (building.buildingType.ToString() == "Iridium Clock")
+                if (building.buildingType.Value == "Iridium Clock")
                 {
                     Game1.getFarm().IsGreenhouse = false;
                     this.isIridiumClockBuilt = false;
                 }
-                if (building.buildingType.ToString() == "Radioactive Clock")
+                if (building.buildingType.Value == "Radioactive Clock")
                 {
                     this.isRadioactiveClockBuilt = false;
                 }
@@ -473,7 +473,7 @@ namespace MoreClocks
 
                 bool okCrop = true;
                 if (crop.currentPhase.Value == crop.phaseDays.Count - 1 &&
-                    (crop.indexOfHarvest.Value == 276 || crop.indexOfHarvest.Value == 190 || crop.indexOfHarvest.Value == 254) &&
+                    (crop.indexOfHarvest.Value == "(O)262" || crop.indexOfHarvest.Value == "(O)254" || crop.indexOfHarvest.Value == "(O)268") &&
                     rand < chance)
                 {
                     for (int index1 = xTile - 1; index1 <= xTile + 1; ++index1)
@@ -520,7 +520,7 @@ namespace MoreClocks
             {
                 if (pair.Value is HoeDirt)
                 {
-                    var tile = pair.Value.currentTileLocation;
+                    var tile = pair.Key;
                     var dirt = pair.Value as HoeDirt;
                     var crop = dirt?.crop;
                     if (crop != null && !crop.dead.Value && dirt.state.Value == HoeDirt.watered)
@@ -530,17 +530,6 @@ namespace MoreClocks
                 }
             }
             return validCrops;
-        }
-
-        // Triggers when the in game Menu is opened
-        private void OnMenuChanged(object sender, MenuChangedEventArgs e)
-        {
-            if (e.NewMenu is CarpenterMenu carp)
-            {
-                var blueprints = this.Helper.Reflection.GetField<List<BluePrint>>(carp, "blueprints").GetValue();
-                blueprints.Add(new BluePrint("Iridium Clock"));
-                blueprints.Add(new BluePrint("Radioactive Clock"));
-            }
         }
 
         // Sweep through all the machines in the world and speeds them up.
@@ -617,13 +606,17 @@ namespace MoreClocks
         /// Copied with permission from Pathoschild
         public IEnumerable<GameLocation> GetLocations()
         {
-            return Game1.locations
-                .Concat(
-                    from location in Game1.locations.OfType<BuildableGameLocation>()
-                    from building in location.buildings
-                    where building.indoors.Value != null
-                    select building.indoors.Value
-                );
+            foreach (var location in Game1.locations)
+                yield return location;
+
+            foreach (var location in Game1.locations.OfType<Farm>())
+            {
+                foreach (var building in location.buildings)
+                {
+                    if (building.indoors.Value != null)
+                        yield return building.indoors.Value;
+                }
+            }
         }
 
         public bool CanEdit<T>(IAssetInfo asset)
