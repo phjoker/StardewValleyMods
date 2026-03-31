@@ -1,6 +1,6 @@
 # StardewValleyMods
 
-A collection of my mods for the game Stardew Valley
+A collection of mods for the game Stardew Valley
 
 # Stardew Valley Mod: More Clocks
 ![](MoreClocks/MoreClocks.png)
