@@ -3,7 +3,7 @@
 A collection of my mods for the game Stardew Valley
 
 # Stardew Valley Mod: More Clocks
-![](MoreClocks.png)
+![](MoreClocks/MoreClocks.png)
 
 A mod that adds 2 additional Clock buildings (Iridium and Radioactive) to the Wizard Building Menu with their own custom effects for your farm as well as adding additional effect to the Gold Clock making it more usable for the end game.
 
