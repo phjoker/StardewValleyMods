@@ -25,8 +25,9 @@ namespace MoreClocks
         private bool isIridiumClockTriggered = false;
         private bool isRadioactiveClockTriggered = false;
         private bool isPlantAnySeason = false;
+        private bool isGoldClockBuilt = false;
+        private int moneyAtEndOfDay = 0;
         private Random randomvalue;
-        private float originalDifficultyModifier;
         private readonly float EPSILON = 0.01f;
         private List<string> machineNames;
         private float machineTime = 100f;
@@ -52,8 +53,6 @@ namespace MoreClocks
             helper.Events.GameLoop.DayStarted += this.OnDayStarted;
             helper.Events.GameLoop.DayEnding += this.OnDayEnding;
             helper.Events.GameLoop.Saving += this.OnSaving;
-            helper.Events.GameLoop.SaveLoaded += this.OnSaveLoaded;
-            helper.Events.GameLoop.SaveCreated += this.OnSaveCreated;
             helper.Events.Content.AssetRequested += this.OnAssetRequested;
 
             try
@@ -80,16 +79,6 @@ namespace MoreClocks
                 "Tapper", "Worm Bin"};
 
             this.machineTime = this.machineTime - this.Config.MachineSpeedUpSpeedValue;
-        }
-
-        private void OnSaveCreated(object sender, SaveCreatedEventArgs e)
-        {
-            this.originalDifficultyModifier = Game1.player.difficultyModifier;
-        }
-
-        private void OnSaveLoaded(object sender, SaveLoadedEventArgs e)
-        {
-            this.originalDifficultyModifier = Game1.player.difficultyModifier;
         }
 
         private void OnGameLaunched(object sender, GameLaunchedEventArgs e)
@@ -316,14 +305,13 @@ namespace MoreClocks
         private void OnDayStarted(object sender, DayStartedEventArgs e)
         {
             Farm farm = Game1.RequireLocation<Farm>("Farm");
+            this.isGoldClockBuilt = false;
+            
             foreach (Building building in farm.buildings)
             {
                 if (building.buildingType.Value == "Gold Clock")
                 {
-                    if (this.Config.ProfitMarginEnabled)
-                    {
-                        Game1.player.difficultyModifier = 1f + this.Config.ProfitMarginValue;
-                    }
+                    this.isGoldClockBuilt = true;
                 }
                 if (building.buildingType.Value == "Iridium Clock")
                 {
@@ -362,10 +350,7 @@ namespace MoreClocks
             {
                 if (building.buildingType.Value == "Gold Clock")
                 {
-                    if (this.Config.ProfitMarginEnabled)
-                    {
-                        Game1.player.difficultyModifier = 1f + this.Config.ProfitMarginValue;
-                    }
+                    this.isGoldClockBuilt = true;
                 }
                 if (building.buildingType.Value == "Iridium Clock")
                 {
@@ -380,7 +365,7 @@ namespace MoreClocks
             {
                 if (building.buildingType.Value == "Gold Clock")
                 {
-                    Game1.player.difficultyModifier = this.originalDifficultyModifier;
+                    this.isGoldClockBuilt = false;
                 }
                 if (building.buildingType.Value == "Iridium Clock")
                 {
@@ -513,11 +498,26 @@ namespace MoreClocks
                     }
                 }
             }
+            
+            // Capture current money before shipping calculations
+            this.moneyAtEndOfDay = Game1.player.Money;
         }
 
         private void OnSaving(object sender, SavingEventArgs args)
         {
-            Game1.player.difficultyModifier = this.originalDifficultyModifier;
+            // Apply profit margin bonus if Gold Clock is built
+            if (this.isGoldClockBuilt && this.Config.ProfitMarginEnabled)
+            {
+                int currentMoney = Game1.player.Money;
+                int shippedAmount = currentMoney - this.moneyAtEndOfDay;
+                
+                if (shippedAmount > 0)
+                {
+                    // Apply profit margin to the shipped amount only
+                    int bonus = (int)(shippedAmount * this.Config.ProfitMarginValue);
+                    Game1.player.Money += bonus;
+                }
+            }
         }
 
         // Checks if the crops are fully grown and can become a Giant Crop
