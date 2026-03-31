@@ -6,6 +6,7 @@ using StardewModdingAPI.Events;
 using StardewValley;    
 using StardewValley.Buildings;
 using StardewValley.GameData.Buildings;
+using StardewValley.GameData.Crops;
 using StardewValley.GameData.LocationContexts;
 using StardewValley.TerrainFeatures;
 using Microsoft.Xna.Framework.Graphics;
@@ -291,6 +292,30 @@ namespace MoreClocks
                 });
             }
 
+            // Also modify crop data to allow planting all crops in any season when Iridium Clock is active
+            if (e.NameWithoutLocale.IsEquivalentTo("Data/Crops") && this.isPlantAnySeason)
+            {
+                e.Edit(asset =>
+                {
+                    var data = asset.AsDictionary<string, CropData>().Data;
+                    foreach (var crop in data.Values)
+                    {
+                        if (crop.Seasons != null)
+                        {
+                            // Add all seasons to allow planting anytime
+                            if (!crop.Seasons.Contains(Season.Spring))
+                                crop.Seasons.Add(Season.Spring);
+                            if (!crop.Seasons.Contains(Season.Summer))
+                                crop.Seasons.Add(Season.Summer);
+                            if (!crop.Seasons.Contains(Season.Fall))
+                                crop.Seasons.Add(Season.Fall);
+                            if (!crop.Seasons.Contains(Season.Winter))
+                                crop.Seasons.Add(Season.Winter);
+                        }
+                    }
+                });
+            }
+
             if (e.NameWithoutLocale.IsEquivalentTo("Buildings/Iridium Clock"))
             {
                 e.LoadFromModFile<Texture2D>("assets/IridiumClock.png", AssetLoadPriority.Medium);
@@ -315,10 +340,12 @@ namespace MoreClocks
                 }
                 if (building.buildingType.Value == "Iridium Clock")
                 {
-                    if (this.Config.PlantAnySeasonEnabled && !this.isPlantAnySeason)
+                    if (this.Config.PlantAnySeasonEnabled)
                     {
                         this.isPlantAnySeason = true;
+                        // Always invalidate caches on new days to handle season transitions
                         this.Helper.GameContent.InvalidateCache("Data/LocationContexts");
+                        this.Helper.GameContent.InvalidateCache("Data/Crops");
                     }
                 }
                 if (building.buildingType.Value == "Radioactive Clock")
@@ -354,10 +381,11 @@ namespace MoreClocks
                 }
                 if (building.buildingType.Value == "Iridium Clock")
                 {
-                    if (this.Config.PlantAnySeasonEnabled && !this.isPlantAnySeason)
+                    if (this.Config.PlantAnySeasonEnabled)
                     {
                         this.isPlantAnySeason = true;
                         this.Helper.GameContent.InvalidateCache("Data/LocationContexts");
+                        this.Helper.GameContent.InvalidateCache("Data/Crops");
                     }
                 }
             }
@@ -372,7 +400,9 @@ namespace MoreClocks
                     if (this.isPlantAnySeason)
                     {
                         this.isPlantAnySeason = false;
+                        // Invalidate both caches to restore seasonal restrictions
                         this.Helper.GameContent.InvalidateCache("Data/LocationContexts");
+                        this.Helper.GameContent.InvalidateCache("Data/Crops");
                     }
                 }
             }
