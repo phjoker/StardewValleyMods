@@ -284,9 +284,9 @@ namespace MoreClocks
                 e.Edit(asset =>
                 {
                     var data = asset.AsDictionary<string, LocationContextData>().Data;
-                    if (data.TryGetValue("Default", out var defaultContext))
+                    if (data.TryGetValue("Farm", out var farmContext))
                     {
-                        defaultContext.SeasonOverride = StardewValley.Season.Spring;
+                        farmContext.SeasonOverride = StardewValley.Season.Spring;
                     }
                 });
             }
