@@ -1,32 +1,25 @@
 ﻿using System;
-using System.Collections;
 using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using StardewModdingAPI;
 using StardewModdingAPI.Events;
-using StardewModdingAPI.Utilities;
 using StardewValley;
 using StardewValley.Buildings;
-using StardewValley.Locations;
-using MoreClocks.IridiumClock;
-using MoreClocks.RadioactiveClock;
-using Netcode;
+using StardewValley.GameData.Buildings;
+using StardewValley.GameData.LocationContexts;
 using StardewValley.TerrainFeatures;
-using StardewValley.Menus;
 using Microsoft.Xna.Framework.Graphics;
-using System.Linq;
 using StardewValley.Objects;
 using GenericModConfigMenu;
 
 namespace MoreClocks
 {
     /// <summary>The mod entry point.</summary>
-    public class ModEntry : Mod, IAssetEditor, IAssetLoader
+    public class ModEntry : Mod
     {
         /*********
         ** Fields
         *********/
-        /// <summary>The in-game event detected on the last update tick.</summary>
         private Texture2D iridiumClockTexture;
         private Texture2D radioactiveClockTexture;
         private bool isGoldClockBuilt = false;
@@ -34,6 +27,7 @@ namespace MoreClocks
         private bool isIridiumClockTriggered = false;
         private bool isRadioactiveClockBuilt = false;
         private bool isRadioactiveClockTriggered = false;
+        private bool isPlantAnySeason = false;
         private Random randomvalue;
         private float originalDifficultyModifier;
         private readonly float EPSILON = 0.01f;
@@ -64,22 +58,23 @@ namespace MoreClocks
             helper.Events.GameLoop.Saving += this.OnSaving;
             helper.Events.GameLoop.SaveLoaded += this.OnSaveLoaded;
             helper.Events.GameLoop.SaveCreated += this.OnSaveCreated;
+            helper.Events.Content.AssetRequested += this.OnAssetRequested;
 
             try
             {
-                this.iridiumClockTexture = this.Helper.Content.Load<Texture2D>($"assets/{this.Config.IridiumClockCustomTexture}.png");
+                this.iridiumClockTexture = this.Helper.ModContent.Load<Texture2D>($"assets/{this.Config.IridiumClockCustomTexture}.png");
             }
             catch
             {
-                this.iridiumClockTexture = this.Helper.Content.Load<Texture2D>("assets/IridiumClock.png");
+                this.iridiumClockTexture = this.Helper.ModContent.Load<Texture2D>("assets/IridiumClock.png");
             }
             try
             {
-                this.radioactiveClockTexture = this.Helper.Content.Load<Texture2D>($"assets/{this.Config.RadioactiveClockCustomTexture}.png");
+                this.radioactiveClockTexture = this.Helper.ModContent.Load<Texture2D>($"assets/{this.Config.RadioactiveClockCustomTexture}.png");
             }
             catch
             {
-                this.radioactiveClockTexture = this.Helper.Content.Load<Texture2D>("assets/RadioactiveClock.png");
+                this.radioactiveClockTexture = this.Helper.ModContent.Load<Texture2D>("assets/RadioactiveClock.png");
             }
             this.randomvalue = new Random();
             this.machineNames = new List<string> {
@@ -122,7 +117,6 @@ namespace MoreClocks
                 mod: this.ModManifest,
                 text: () => "General Options"
             );
-            // add some config options
             configMenu.AddBoolOption(
                 mod: this.ModManifest,
                 name: () => "Notifications.",
@@ -136,7 +130,6 @@ namespace MoreClocks
                 mod: this.ModManifest,
                 text: () => "Gold Clock Options"
             );
-            // add some config options
             configMenu.AddBoolOption(
                 mod: this.ModManifest,
                 name: () => "Profit Margin.",
@@ -154,12 +147,12 @@ namespace MoreClocks
                 max: 1f,
                 interval: 0.25f
             );
+
             // add Iridium Clock Section Title
             configMenu.AddSectionTitle(
                 mod: this.ModManifest,
                 text: () => "Iridium Clock Options"
             );
-            // add some config options
             configMenu.AddBoolOption(
                 mod: this.ModManifest,
                 name: () => "Plant Any Season.",
@@ -167,7 +160,6 @@ namespace MoreClocks
                 getValue: () => this.Config.PlantAnySeasonEnabled,
                 setValue: value => this.Config.PlantAnySeasonEnabled = value
             );
-            // add some config options
             configMenu.AddBoolOption(
                 mod: this.ModManifest,
                 name: () => "Machine Speed Up.",
@@ -195,12 +187,12 @@ namespace MoreClocks
                 max: 100,
                 interval: 1
             );
+
             // add Radioactive Clock Section Title
             configMenu.AddSectionTitle(
                 mod: this.ModManifest,
                 text: () => "Radioactive Clock Options"
             );
-            // add some config options
             configMenu.AddBoolOption(
                 mod: this.ModManifest,
                 name: () => "Crop Grow overnight.",
@@ -208,7 +200,6 @@ namespace MoreClocks
                 getValue: () => this.Config.CropGrowEnabled,
                 setValue: value => this.Config.CropGrowEnabled = value
             );
-            // add some config options
             configMenu.AddTextOption(
                 mod: this.ModManifest,
                 name: () => "Crop Grow Method.",
@@ -217,7 +208,6 @@ namespace MoreClocks
                 setValue: value => this.Config.CropGrowMethod = value,
                 allowedValues: new string[] { "Completely", "Sequentially" }
             );
-            // add some config options
             configMenu.AddTextOption(
                 mod: this.ModManifest,
                 name: () => "Crop Grow Area.",
@@ -236,7 +226,6 @@ namespace MoreClocks
                 max: 100,
                 interval: 1
             );
-            // add some config options
             configMenu.AddBoolOption(
                 mod: this.ModManifest,
                 name: () => "Mutate to Giant Crop.",
@@ -260,49 +249,115 @@ namespace MoreClocks
         ** Private methods
         *********/
 
+        /// <summary>Raised when an asset is requested by the game.</summary>
+        private void OnAssetRequested(object sender, AssetRequestedEventArgs e)
+        {
+            if (e.NameWithoutLocale.IsEquivalentTo("Data/Buildings"))
+            {
+                e.Edit(asset =>
+                {
+                    var data = asset.AsDictionary<string, BuildingData>().Data;
+
+                    data["Iridium Clock"] = new BuildingData
+                    {
+                        Name = "Iridium Clock",
+                        Description = "All seeds are plantable regardless of the season. Chance to Speed Up machines overnight.",
+                        BuildingType = typeof(Building).FullName,
+                        Builder = "Wizard",
+                        BuildCost = 10000000,
+                        BuildDays = 0,
+                        Size = new Point(3, 2),
+                        BuildMaterials = new List<BuildingMaterial>
+                        {
+                            new BuildingMaterial { ItemId = "(O)337", Amount = 100 }
+                        },
+                        Texture = "Buildings\\Iridium Clock"
+                    };
+
+                    data["Radioactive Clock"] = new BuildingData
+                    {
+                        Name = "Radioactive Clock",
+                        Description = "Crops have a chance to fully grow overnight. Giant Crops spawn more often.",
+                        BuildingType = typeof(Building).FullName,
+                        Builder = "Wizard",
+                        BuildCost = 10000000,
+                        BuildDays = 0,
+                        Size = new Point(3, 2),
+                        BuildMaterials = new List<BuildingMaterial>
+                        {
+                            new BuildingMaterial { ItemId = "(O)910", Amount = 100 }
+                        },
+                        Texture = "Buildings\\Radioactive Clock"
+                    };
+                });
+            }
+
+            // In SDV 1.6, IsGreenhouse is read-only. Instead, we edit the Farm's location context
+            // to allow planting seeds regardless of season when the Iridium Clock is built.
+            if (e.NameWithoutLocale.IsEquivalentTo("Data/LocationContexts") && this.isPlantAnySeason)
+            {
+                e.Edit(asset =>
+                {
+                    var data = asset.AsDictionary<string, LocationContextData>().Data;
+                    if (data.TryGetValue("Default", out var defaultContext))
+                    {
+                        defaultContext.AllowRainTotem = defaultContext.AllowRainTotem;
+                        defaultContext.SeasonOverride = "spring";
+                    }
+                });
+            }
+
+            if (e.NameWithoutLocale.IsEquivalentTo("Buildings/Iridium Clock"))
+            {
+                e.LoadFromModFile<Texture2D>("assets/IridiumClock.png", AssetLoadPriority.Medium);
+            }
+            if (e.NameWithoutLocale.IsEquivalentTo("Buildings/Radioactive Clock"))
+            {
+                e.LoadFromModFile<Texture2D>("assets/RadioactiveClock.png", AssetLoadPriority.Medium);
+            }
+        }
+
         /// <summary>The method called after a new day starts.</summary>
-        /// <param name="sender">The event sender.</param>
-        /// <param name="e">The event arguments.</param>
         private void OnDayStarted(object sender, DayStartedEventArgs e)
         {
-            Farm farm = Game1.getFarm();
-            NetCollection<Building> buildings = farm.buildings;
-            foreach (Building building in buildings)
+            Farm farm = Game1.RequireLocation<Farm>("Farm");
+            foreach (Building building in farm.buildings)
             {
-                if (building.buildingType.Value == "Gold Clock")
+                if (building.buildingType == "Gold Clock")
                 {
                     this.isGoldClockBuilt = true;
-                    if (this.Config.ProfitMarginEnabled == true)
+                    if (this.Config.ProfitMarginEnabled)
                     {
                         Game1.player.difficultyModifier = 1f + this.Config.ProfitMarginValue;
                     }
                 }
-                if (building.buildingType.Value == "Iridium Clock")
+                if (building.buildingType == "Iridium Clock")
                 {
-                    if (this.Config.PlantAnySeasonEnabled == true)
-                    {
-                        Game1.getFarm().IsGreenhouse = true;
-                    }
                     this.isIridiumClockBuilt = true;
+                    if (this.Config.PlantAnySeasonEnabled && !this.isPlantAnySeason)
+                    {
+                        this.isPlantAnySeason = true;
+                        this.Helper.GameContent.InvalidateCache("Data/LocationContexts");
+                    }
                 }
-                if (building.buildingType.Value == "Radioactive Clock")
+                if (building.buildingType == "Radioactive Clock")
                 {
                     this.isRadioactiveClockBuilt = true;
                 }
             }
-            if (this.isIridiumClockTriggered == true)
+            if (this.isIridiumClockTriggered)
             {
-                if (this.Config.clockNotificationsEnabled == true)
+                if (this.Config.clockNotificationsEnabled)
                 {
-                    Game1.hudMessages.Add(new HUDMessage("Iridium Clock has speed up the machines overnight", 2));
+                    Game1.hudMessages.Add(new HUDMessage("Iridium Clock has speed up the machines overnight"));
                 }
                 this.isIridiumClockTriggered = false;
             }
-            if (this.isRadioactiveClockTriggered == true)
+            if (this.isRadioactiveClockTriggered)
             {
-                if (this.Config.clockNotificationsEnabled == true)
+                if (this.Config.clockNotificationsEnabled)
                 {
-                    Game1.hudMessages.Add(new HUDMessage("Radioactive Clock has mutated some crops overnight", 2));
+                    Game1.hudMessages.Add(new HUDMessage("Radioactive Clock has mutated some crops overnight"));
                 }
                 this.isRadioactiveClockTriggered = false;
             }
@@ -313,83 +368,84 @@ namespace MoreClocks
         {
             foreach (Building building in e.Added)
             {
-                if (building.buildingType.Value == "Gold Clock")
+                if (building.buildingType == "Gold Clock")
                 {
                     this.isGoldClockBuilt = true;
-                    if (this.Config.ProfitMarginEnabled == true)
+                    if (this.Config.ProfitMarginEnabled)
                     {
                         Game1.player.difficultyModifier = 1f + this.Config.ProfitMarginValue;
                     }
                 }
-                if (building.buildingType.Value == "Iridium Clock")
+                if (building.buildingType == "Iridium Clock")
                 {
-                    if (this.Config.PlantAnySeasonEnabled == true)
-                    {
-                        Game1.getFarm().IsGreenhouse = true;
-                    }
                     this.isIridiumClockBuilt = true;
+                    if (this.Config.PlantAnySeasonEnabled && !this.isPlantAnySeason)
+                    {
+                        this.isPlantAnySeason = true;
+                        this.Helper.GameContent.InvalidateCache("Data/LocationContexts");
+                    }
                 }
-                if (building.buildingType.Value == "Radioactive Clock")
+                if (building.buildingType == "Radioactive Clock")
                 {
                     this.isRadioactiveClockBuilt = true;
                 }
             }
             foreach (Building building in e.Removed)
             {
-                if (building.buildingType.Value == "Gold Clock")
+                if (building.buildingType == "Gold Clock")
                 {
                     this.isGoldClockBuilt = false;
                     Game1.player.difficultyModifier = this.originalDifficultyModifier;
                 }
-                if (building.buildingType.Value == "Iridium Clock")
+                if (building.buildingType == "Iridium Clock")
                 {
-                    Game1.getFarm().IsGreenhouse = false;
                     this.isIridiumClockBuilt = false;
+                    if (this.isPlantAnySeason)
+                    {
+                        this.isPlantAnySeason = false;
+                        this.Helper.GameContent.InvalidateCache("Data/LocationContexts");
+                    }
                 }
-                if (building.buildingType.Value == "Radioactive Clock")
+                if (building.buildingType == "Radioactive Clock")
                 {
                     this.isRadioactiveClockBuilt = false;
                 }
             }
         }
 
-        /// <inheritdoc cref="IGameLoopEvents.DayEnding"/>
-        /// <summary>Raised before the game ends the current day. This happens before it starts setting up the next day and before <see cref="IGameLoopEvents.Saving"/>.</summary>
-        /// <param name="sender">The event sender.</param>
-        /// <param name="e">The event arguments.</param>
+        /// <summary>Raised before the game ends the current day.</summary>
         private void OnDayEnding(object sender, DayEndingEventArgs e)
         {
-            if (this.isIridiumClockBuilt == true)
+            if (this.isIridiumClockBuilt)
             {
-                if (this.Config.MachineSpeedUpEnabled == true)
+                if (this.Config.MachineSpeedUpEnabled)
                 {
                     var chanceToSpeedUpMachines = this.randomvalue.Next(0, 100);
-                    if (chanceToSpeedUpMachines < this.Config.MachineSpeedUpChanceValue) // % chance to trigger
+                    if (chanceToSpeedUpMachines < this.Config.MachineSpeedUpChanceValue)
                     {
                         SpeedUpAllMachines();
                         this.isIridiumClockTriggered = true;
                     }
                 } 
             }
-            if (this.isRadioactiveClockBuilt == true) {
-                GameLocation location = Game1.getFarm();
-                if (this.Config.CropGrowEnabled == true)
+            if (this.isRadioactiveClockBuilt)
+            {
+                GameLocation location = Game1.RequireLocation<Farm>("Farm");
+                if (this.Config.CropGrowEnabled)
                 {
-                    // Triggers for each crop individualy
+                    // Triggers for each crop individually
                     if (this.Config.CropGrowArea == "Individual")
                     {
                         foreach (var pair in location.terrainFeatures.Pairs)
                         {
-                            if (pair.Value is HoeDirt)
+                            if (pair.Value is HoeDirt dirt)
                             {
-                                var dirt = pair.Value as HoeDirt;
-                                // A state of 1 for dirt means it's watered.
-                                if (dirt.crop != null && !dirt.crop.dead.Value && dirt.state.Value == HoeDirt.watered)
+                                if (dirt.crop != null && !dirt.crop.dead && dirt.state == HoeDirt.watered)
                                 {
                                     var randomChance = this.randomvalue.Next(0, 100);
-                                    if (randomChance < this.Config.CropGrowChanceValue) // % chance to trigger
+                                    if (randomChance < this.Config.CropGrowChanceValue)
                                     {
-                                        if (dirt.crop.currentPhase.Value != dirt.crop.phaseDays.Count - 1)
+                                        if (dirt.crop.currentPhase != dirt.crop.phaseDays.Count - 1)
                                         {
                                             if (this.Config.CropGrowMethod == "Completely")
                                             {
@@ -397,9 +453,7 @@ namespace MoreClocks
                                             }
                                             if (this.Config.CropGrowMethod == "Sequentially")
                                             {
-                                                //this.Monitor.Log($"crop phase: {dirt.crop.currentPhase.Get()} before", LogLevel.Debug);
-                                                //increase crop's current phase by 1 and update draw math to display current crop phase
-                                                dirt.crop.currentPhase.Set(dirt.crop.currentPhase.Get() + 1);
+                                                dirt.crop.currentPhase = dirt.crop.currentPhase + 1;
                                             }
                                             this.isRadioactiveClockTriggered = true;
                                         }
@@ -412,17 +466,15 @@ namespace MoreClocks
                     if (this.Config.CropGrowArea == "Farm")
                     {
                         var randomChance = this.randomvalue.Next(0, 100);
-                        if (randomChance < this.Config.CropGrowChanceValue) // % chance to trigger
+                        if (randomChance < this.Config.CropGrowChanceValue)
                         {
                             foreach (var pair in location.terrainFeatures.Pairs)
                             {
-                                if (pair.Value is HoeDirt)
+                                if (pair.Value is HoeDirt dirt)
                                 {
-                                    var dirt = pair.Value as HoeDirt;
-                                    // A state of 1 for dirt means it's watered.
-                                    if (dirt.crop != null && !dirt.crop.dead.Value && dirt.state.Value == HoeDirt.watered)
+                                    if (dirt.crop != null && !dirt.crop.dead && dirt.state == HoeDirt.watered)
                                     {
-                                        if (dirt.crop.currentPhase.Value != dirt.crop.phaseDays.Count - 1)
+                                        if (dirt.crop.currentPhase != dirt.crop.phaseDays.Count - 1)
                                         {
                                             if (this.Config.CropGrowMethod == "Completely")
                                             {
@@ -430,8 +482,7 @@ namespace MoreClocks
                                             }
                                             if (this.Config.CropGrowMethod == "Sequentially")
                                             {
-                                                //increase crop's current phase by 1 and update draw math to display current crop phase
-                                                dirt.crop.currentPhase.Set(dirt.crop.currentPhase.Get() + 1);
+                                                dirt.crop.currentPhase = dirt.crop.currentPhase + 1;
                                             }
                                             this.isRadioactiveClockTriggered = true;
                                         }
@@ -441,10 +492,10 @@ namespace MoreClocks
                         }
                     }
                 }
-                if (this.Config.CropMutateToGiantEnabled == true)
+                if (this.Config.CropMutateToGiantEnabled)
                 {
                     var chanceToTurnIntoGiantCrop = this.randomvalue.Next(0, 100);
-                    if (chanceToTurnIntoGiantCrop < this.Config.CropMutateToGiantChanceValue) // % chance to trigger
+                    if (chanceToTurnIntoGiantCrop < this.Config.CropMutateToGiantChanceValue)
                     {
                         MutateCrops(this.Config.CropMutateToGiantChanceValue, location);
                         this.isRadioactiveClockTriggered = true;
@@ -472,8 +523,8 @@ namespace MoreClocks
                                       yTile).NextDouble();
 
                 bool okCrop = true;
-                if (crop.currentPhase.Value == crop.phaseDays.Count - 1 &&
-                    (crop.indexOfHarvest.Value == "(O)262" || crop.indexOfHarvest.Value == "(O)254" || crop.indexOfHarvest.Value == "(O)268") &&
+                if (crop.currentPhase == crop.phaseDays.Count - 1 &&
+                    (crop.indexOfHarvest == "262" || crop.indexOfHarvest == "254" || crop.indexOfHarvest == "268") &&
                     rand < chance)
                 {
                     for (int index1 = xTile - 1; index1 <= xTile + 1; ++index1)
@@ -482,13 +533,11 @@ namespace MoreClocks
                         {
                             Vector2 key = new Vector2(index1, index2);
                             if (!environment.terrainFeatures.ContainsKey(key) ||
-                                !(environment.terrainFeatures[key] is HoeDirt) ||
-                                (environment.terrainFeatures[key] as HoeDirt).crop == null ||
-                                (environment.terrainFeatures[key] as HoeDirt).crop.indexOfHarvest !=
-                                crop.indexOfHarvest)
+                                !(environment.terrainFeatures[key] is HoeDirt hd) ||
+                                hd.crop == null ||
+                                hd.crop.indexOfHarvest != crop.indexOfHarvest)
                             {
                                 okCrop = false;
-
                                 break;
                             }
                         }
@@ -506,7 +555,7 @@ namespace MoreClocks
                             var index3 = new Vector2(index1, index2);
                             (environment.terrainFeatures[index3] as HoeDirt).crop = null;
                         }
-                    (environment as Farm).resourceClumps.Add(new GiantCrop(crop.indexOfHarvest.Value,
+                    (environment as Farm).resourceClumps.Add(new GiantCrop(crop.indexOfHarvest,
                         new Vector2(xTile - 1, yTile - 1)));
                 }
             }
@@ -518,12 +567,11 @@ namespace MoreClocks
             List<Tuple<Vector2, Crop>> validCrops = new List<Tuple<Vector2, Crop>>();
             foreach (var pair in environment.terrainFeatures.Pairs)
             {
-                if (pair.Value is HoeDirt)
+                if (pair.Value is HoeDirt dirt)
                 {
                     var tile = pair.Key;
-                    var dirt = pair.Value as HoeDirt;
-                    var crop = dirt?.crop;
-                    if (crop != null && !crop.dead.Value && dirt.state.Value == HoeDirt.watered)
+                    var crop = dirt.crop;
+                    if (crop != null && !crop.dead && dirt.state == HoeDirt.watered)
                     {
                         validCrops.Add(Tuple.Create(tile, dirt.crop));
                     }
@@ -535,12 +583,12 @@ namespace MoreClocks
         // Sweep through all the machines in the world and speeds them up.
         private void SpeedUpAllMachines()
         {
-            IEnumerable<GameLocation> locations = GetLocations();
             foreach (string name in this.machineNames)
             {
-                foreach (GameLocation loc in locations)
+                // In SDV 1.6, Game1.locations already includes building interiors
+                foreach (GameLocation loc in Game1.locations)
                 {
-                    Func<KeyValuePair<Vector2, StardewValley.Object>, bool> matchingName = p => p.Value.name == name;
+                    Func<KeyValuePair<Vector2, StardewValley.Object>, bool> matchingName = p => p.Value.Name == name;
                     foreach (KeyValuePair<Vector2, StardewValley.Object> pair in loc.objects.Pairs)
                     {
                         if (matchingName(pair))
@@ -555,40 +603,39 @@ namespace MoreClocks
             }
         }
 
-        // Speeds Ups the machine.
+        // Speeds up the machine.
         private void SpeedUpMachine(StardewValley.Object obj)
         {
             string text = (obj.MinutesUntilReady / 10).ToString();
             
-            // If machine hasn't been configured yet.   
-            if (obj is Cask c && obj.heldObject.Value != null)
+            if (obj is Cask c && obj.heldObject != null)
             {
                 float agingRate = 1f;
-                switch (c.heldObject.Value.ParentSheetIndex)
+                // In SDV 1.6, use ItemId (string) instead of ParentSheetIndex (int)
+                switch (c.heldObject.ItemId)
                 {
-                    case 426:
+                    case "426":
                         agingRate = 4f;
                         break;
-                    case 424:
+                    case "424":
                         agingRate = 4f;
                         break;
-                    case 459:
+                    case "459":
                         agingRate = 2f;
                         break;
-                    case 303:
+                    case "303":
                         agingRate = 1.66f;
                         break;
-                    case 346:
+                    case "346":
                         agingRate = 2f;
                         break;
                 }
                 // Configure casks
-                if (Math.Abs(this.machineTime - 100f) > EPSILON && (int)Math.Round(c.agingRate.Value * 1000) % 10 != 1)
+                if (Math.Abs(this.machineTime - 100f) > EPSILON && (int)Math.Round(c.agingRate * 1000) % 10 != 1)
                 {
-                    // By percentage
-                    c.agingRate.Value = agingRate * 100 / this.machineTime;
-                    c.agingRate.Value = (float)Math.Round(c.agingRate.Value, 2);
-                    c.agingRate.Value += 0.001f;
+                    c.agingRate = agingRate * 100 / this.machineTime;
+                    c.agingRate = (float)Math.Round(c.agingRate, 2);
+                    c.agingRate += 0.001f;
                 }
             }
             else if (obj.MinutesUntilReady > 0)
@@ -596,68 +643,9 @@ namespace MoreClocks
                 // Configure all machines other than casks
                 if (Math.Abs(this.machineTime - 100f) > EPSILON)
                 {
-                    // By percentage
                     obj.MinutesUntilReady = Math.Max(((int)(obj.MinutesUntilReady * this.machineTime / 100 / 10)) * 10 - 2, 8);
                 }
             }
-        }
-
-        /// Get all game locations.
-        /// Copied with permission from Pathoschild
-        public IEnumerable<GameLocation> GetLocations()
-        {
-            foreach (var location in Game1.locations)
-                yield return location;
-
-            foreach (var location in Game1.locations.OfType<Farm>())
-            {
-                foreach (var building in location.buildings)
-                {
-                    if (building.indoors.Value != null)
-                        yield return building.indoors.Value;
-                }
-            }
-        }
-
-        public bool CanEdit<T>(IAssetInfo asset)
-        {
-            if (asset.AssetNameEquals("Data\\Blueprints"))
-            {
-                return true;
-            }
-            return false;
-        }
-
-        public void Edit<T>(IAssetData asset)
-        {
-            asset.AsDictionary<string, string>().Data.Add("Iridium Clock", "337 100/3/2/-1/-1/-2/-1/null/Iridium Clock/All seeds are plantable regardless of the season. Chance to Speed Up machines overnight./Buildings/none/48/80/-1/null/Farm/10000000/true");
-            asset.AsDictionary<string, string>().Data.Add("Radioactive Clock", "910 100/3/2/-1/-1/-2/-1/null/Radioactive Clock/Crops have a chance to fully grow overnight. Giant Crops spawn more often./Buildings/none/48/80/-1/null/Farm/10000000/true");
-        }
-
-        public bool CanLoad<T>(IAssetInfo asset)
-        {
-            if (asset.AssetNameEquals("Buildings\\Iridium Clock"))
-            {
-                return true;
-            }
-            if (asset.AssetNameEquals("Buildings\\Radioactive Clock"))
-            {
-                return true;
-            }
-            return false;
-        }
-
-        public T Load<T>(IAssetInfo asset)
-        {
-            if (asset.AssetNameEquals("Buildings\\Iridium Clock"))
-            {
-                return (T)(object)this.iridiumClockTexture;
-            }
-            if (asset.AssetNameEquals("Buildings\\Radioactive Clock"))
-            {
-                return (T)(object)this.radioactiveClockTexture;
-            }
-            return (T)(object)null;
         }
     }
 }
