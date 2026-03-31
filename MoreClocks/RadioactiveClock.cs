@@ -9,7 +9,7 @@ namespace MoreClocks.RadioactiveClock
 		public RadioactiveClockBuilding()
 			: base() 
 		{
-			this.buildingType = "Radioactive Clock";
+			this.buildingType.Value = "Radioactive Clock";
 		}
 	}
 }

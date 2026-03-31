@@ -9,7 +9,7 @@ namespace MoreClocks.IridiumClock
 		public IridiumClockBuilding()
 			: base() 
 		{
-			this.buildingType = "Iridium Clock";
+			this.buildingType.Value = "Iridium Clock";
 		}
 	}
 }
