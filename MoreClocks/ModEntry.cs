@@ -6,6 +6,7 @@ using StardewModdingAPI.Events;
 using StardewValley;    
 using StardewValley.Buildings;
 using StardewValley.GameData.Buildings;
+using StardewValley.GameData.Crops;
 using StardewValley.GameData.LocationContexts;
 using StardewValley.TerrainFeatures;
 using Microsoft.Xna.Framework.Graphics;
@@ -25,8 +26,9 @@ namespace MoreClocks
         private bool isIridiumClockTriggered = false;
         private bool isRadioactiveClockTriggered = false;
         private bool isPlantAnySeason = false;
+        private bool isGoldClockBuilt = false;
+        private int moneyAtEndOfDay = 0;
         private Random randomvalue;
-        private float originalDifficultyModifier;
         private readonly float EPSILON = 0.01f;
         private List<string> machineNames;
         private float machineTime = 100f;
@@ -52,8 +54,6 @@ namespace MoreClocks
             helper.Events.GameLoop.DayStarted += this.OnDayStarted;
             helper.Events.GameLoop.DayEnding += this.OnDayEnding;
             helper.Events.GameLoop.Saving += this.OnSaving;
-            helper.Events.GameLoop.SaveLoaded += this.OnSaveLoaded;
-            helper.Events.GameLoop.SaveCreated += this.OnSaveCreated;
             helper.Events.Content.AssetRequested += this.OnAssetRequested;
 
             try
@@ -80,16 +80,6 @@ namespace MoreClocks
                 "Tapper", "Worm Bin"};
 
             this.machineTime = this.machineTime - this.Config.MachineSpeedUpSpeedValue;
-        }
-
-        private void OnSaveCreated(object sender, SaveCreatedEventArgs e)
-        {
-            this.originalDifficultyModifier = Game1.player.difficultyModifier;
-        }
-
-        private void OnSaveLoaded(object sender, SaveLoadedEventArgs e)
-        {
-            this.originalDifficultyModifier = Game1.player.difficultyModifier;
         }
 
         private void OnGameLaunched(object sender, GameLaunchedEventArgs e)
@@ -295,9 +285,33 @@ namespace MoreClocks
                 e.Edit(asset =>
                 {
                     var data = asset.AsDictionary<string, LocationContextData>().Data;
-                    if (data.TryGetValue("Default", out var defaultContext))
+                    if (data.TryGetValue("Farm", out var farmContext))
                     {
-                        defaultContext.SeasonOverride = StardewValley.Season.Spring;
+                        farmContext.SeasonOverride = StardewValley.Season.Spring;
+                    }
+                });
+            }
+
+            // Also modify crop data to allow planting all crops in any season when Iridium Clock is active
+            if (e.NameWithoutLocale.IsEquivalentTo("Data/Crops") && this.isPlantAnySeason)
+            {
+                e.Edit(asset =>
+                {
+                    var data = asset.AsDictionary<string, CropData>().Data;
+                    foreach (var crop in data.Values)
+                    {
+                        if (crop.Seasons != null)
+                        {
+                            // Add all seasons to allow planting anytime
+                            if (!crop.Seasons.Contains(Season.Spring))
+                                crop.Seasons.Add(Season.Spring);
+                            if (!crop.Seasons.Contains(Season.Summer))
+                                crop.Seasons.Add(Season.Summer);
+                            if (!crop.Seasons.Contains(Season.Fall))
+                                crop.Seasons.Add(Season.Fall);
+                            if (!crop.Seasons.Contains(Season.Winter))
+                                crop.Seasons.Add(Season.Winter);
+                        }
                     }
                 });
             }
@@ -316,21 +330,22 @@ namespace MoreClocks
         private void OnDayStarted(object sender, DayStartedEventArgs e)
         {
             Farm farm = Game1.RequireLocation<Farm>("Farm");
+            this.isGoldClockBuilt = false;
+            
             foreach (Building building in farm.buildings)
             {
                 if (building.buildingType.Value == "Gold Clock")
                 {
-                    if (this.Config.ProfitMarginEnabled)
-                    {
-                        Game1.player.difficultyModifier = 1f + this.Config.ProfitMarginValue;
-                    }
+                    this.isGoldClockBuilt = true;
                 }
                 if (building.buildingType.Value == "Iridium Clock")
                 {
-                    if (this.Config.PlantAnySeasonEnabled && !this.isPlantAnySeason)
+                    if (this.Config.PlantAnySeasonEnabled)
                     {
                         this.isPlantAnySeason = true;
+                        // Always invalidate caches on new days to handle season transitions
                         this.Helper.GameContent.InvalidateCache("Data/LocationContexts");
+                        this.Helper.GameContent.InvalidateCache("Data/Crops");
                     }
                 }
                 if (building.buildingType.Value == "Radioactive Clock")
@@ -362,17 +377,15 @@ namespace MoreClocks
             {
                 if (building.buildingType.Value == "Gold Clock")
                 {
-                    if (this.Config.ProfitMarginEnabled)
-                    {
-                        Game1.player.difficultyModifier = 1f + this.Config.ProfitMarginValue;
-                    }
+                    this.isGoldClockBuilt = true;
                 }
                 if (building.buildingType.Value == "Iridium Clock")
                 {
-                    if (this.Config.PlantAnySeasonEnabled && !this.isPlantAnySeason)
+                    if (this.Config.PlantAnySeasonEnabled)
                     {
                         this.isPlantAnySeason = true;
                         this.Helper.GameContent.InvalidateCache("Data/LocationContexts");
+                        this.Helper.GameContent.InvalidateCache("Data/Crops");
                     }
                 }
             }
@@ -380,14 +393,16 @@ namespace MoreClocks
             {
                 if (building.buildingType.Value == "Gold Clock")
                 {
-                    Game1.player.difficultyModifier = this.originalDifficultyModifier;
+                    this.isGoldClockBuilt = false;
                 }
                 if (building.buildingType.Value == "Iridium Clock")
                 {
                     if (this.isPlantAnySeason)
                     {
                         this.isPlantAnySeason = false;
+                        // Invalidate both caches to restore seasonal restrictions
                         this.Helper.GameContent.InvalidateCache("Data/LocationContexts");
+                        this.Helper.GameContent.InvalidateCache("Data/Crops");
                     }
                 }
             }
@@ -513,11 +528,26 @@ namespace MoreClocks
                     }
                 }
             }
+            
+            // Capture current money before shipping calculations
+            this.moneyAtEndOfDay = Game1.player.Money;
         }
 
         private void OnSaving(object sender, SavingEventArgs args)
         {
-            Game1.player.difficultyModifier = this.originalDifficultyModifier;
+            // Apply profit margin bonus if Gold Clock is built
+            if (this.isGoldClockBuilt && this.Config.ProfitMarginEnabled)
+            {
+                int currentMoney = Game1.player.Money;
+                int shippedAmount = currentMoney - this.moneyAtEndOfDay;
+                
+                if (shippedAmount > 0)
+                {
+                    // Apply profit margin to the shipped amount only
+                    int bonus = (int)(shippedAmount * this.Config.ProfitMarginValue);
+                    Game1.player.Money += bonus;
+                }
+            }
         }
 
         // Checks if the crops are fully grown and can become a Giant Crop
